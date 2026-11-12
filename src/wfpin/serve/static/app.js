@@ -45,9 +45,10 @@ async function staticRisk(base, day) {
   const geometry = grid._byId ||= Object.fromEntries(
     grid.features.map((f) => [String(f.properties.cell_id), f.geometry]));
   return { type: "FeatureCollection", date: payload.date,
-           features: Object.entries(payload.cells).map(([cid, [r, y]]) => ({
+           features: Object.entries(payload.cells).map(([cid, [r, y, recent]]) => ({
              type: "Feature", geometry: geometry[cid],
-             properties: { cell_id: Number(cid), risk: r, fire_next_day: y } })) };
+             properties: { cell_id: Number(cid), risk: r, fire_next_day: y,
+                           ...(recent === undefined ? {} : { fire_recent: recent }) } })) };
 }
 
 // ---- regions: the landing tells one region's story (the default); the map, results and
@@ -315,6 +316,7 @@ async function initBulletin() {
   $("b-prev").addEventListener("click", () => step(-1));
   $("b-next").addEventListener("click", () => step(1));
   inp.addEventListener("change", () => { if (sheetValid(inp.value)) loadSheet(); });
+  $("b-quiet").addEventListener("change", loadSheet);
   setSheetRegion(region.default);
 }
 
@@ -349,20 +351,31 @@ async function loadSheet() {
     return;
   }
   if (ticket !== bulletin.req) return;
-  const ranked = [...data.features].sort((x, y) => y.properties.risk - x.properties.risk);
+  // "New places only": leave out cells that had a fire in the last week, which a
+  // forest-watch team already knows about, and rank the rest.
+  const knowsRecent = data.features.some((f) => f.properties.fire_recent !== undefined);
+  const quietOnly = knowsRecent && $("b-quiet").checked;
+  $("b-quiet-wrap").hidden = !knowsRecent;
+  const pool = quietOnly ? data.features.filter((f) => !f.properties.fire_recent) : data.features;
+  const ranked = [...pool].sort((x, y) => y.properties.risk - x.properties.risk);
   const top = ranked.slice(0, 20);
   const hits = top.filter((f) => f.properties.fire_next_day).length;
-  const burned = data.features.filter((f) => f.properties.fire_next_day).length;
+  const burned = pool.filter((f) => f.properties.fire_next_day).length;
+  const already = top.filter((f) => f.properties.fire_recent).length;
   $("sheet-rows").replaceChildren(...top.map((f, i) => {
     const [lat, lon] = centroid(f.geometry), fire = f.properties.fire_next_day;
     return el("li", { class: fire ? "burned" : "" },
       el("span", { class: "no" }, String(i + 1)),
-      el("span", {}, `Cell ${f.properties.cell_id} · ${lat.toFixed(2)}° N, ${lon.toFixed(2)}° E`),
+      el("span", {}, `Cell ${f.properties.cell_id} · ${lat.toFixed(2)}° N, ${lon.toFixed(2)}° E`,
+         ...(f.properties.fire_recent ? [el("small", { class: "recent" }, "fire this week")] : [])),
       el("span", { class: fire ? "hit" : "miss" }, fire ? "burned" : "no fire"));
   }));
-  const share = (burned / data.features.length * 100).toFixed(1);
-  $("sheet-foot").textContent = `${hits} of these 20 burned. Across all ${data.features.length.toLocaleString("en-GB")} ` +
-    `cells, ${burned} did (${share}%), so a random list of 20 would expect about ${(burned / data.features.length * 20).toFixed(1)}.`;
+  const share = (burned / pool.length * 100).toFixed(1);
+  const cells = `${pool.length.toLocaleString("en-GB")} ${quietOnly ? "quiet " : ""}cells`;
+  $("sheet-foot").textContent = `${hits} of these 20 burned` +
+    (knowsRecent && !quietOnly ? `; ${already} of the 20 already had a fire in the last week` : "") +
+    `. Across all ${cells}, ${burned} did (${share}%), so a random list of 20 would expect ` +
+    `about ${(burned / pool.length * 20).toFixed(1)}.`;
 }
 
 // ---- the drag row and the entrances ---------------------------------------------------
