@@ -76,6 +76,7 @@ async function getJSON(url, rid = region.current) {
   const base = rid ? `/data/${rid}` : "/data";
   if (path === "/api/ablation") return cached(`${base}/ablation.json`);
   if (path === "/api/methodology") return cached(`${base}/methodology.json`);
+  if (path === "/api/newfire") return cached(`${base}/newfire.json`);
   if (path === "/api/dates") return cached(`${base}/risk/index.json`);
   if (path === "/api/risk") return staticRisk(base, params.get("date") || "");
   throw new Error(`No static file for ${path}`);
@@ -643,6 +644,7 @@ async function initAblation() {
              familyBars(a.importance_by_family));
 
   parts.push(...spatialSection(a));
+  try { parts.push(...newFireSection(await getJSON("/api/newfire"))); } catch (e) { /* not built */ }
 
   const sens = (a.sensitivity || []).filter((s) => s.status === "ok");
   if (sens.length) {
@@ -652,6 +654,67 @@ async function initAblation() {
         `(${ci(s.delta_pr_auc_ci)})`).join("  ·  ")));
   }
   body.replaceChildren(...parts);
+}
+
+// The same predictions, re-ranked on cells with no fire in the last week: is the list more
+// than "it will burn where it is burning"?
+function newFireSection(n) {
+  const quiet = n.subsets?.quiet_cell, area = n.subsets?.quiet_area, mk = n.list_makeup?.mean;
+  if (!quiet || !mk) return [];
+  const k = n.k, pct = (x) => `${(x * 100).toFixed(0)}%`;
+  const stage = (sub, name) => (sub.stages.find((s) => s.stage === name) || {}).mean;
+  const names = { climatology: "Burn-rate map (where it burned in earlier seasons)",
+                  "2": "Fire history model", "3": "+ Weather", "4a": "+ Fuel & terrain",
+                  "4b": "+ Human proximity" };
+  const perK = (m) => (m.precision_at_k * k).toFixed(2);
+  const rows = [el("tr", {}, el("td", {}, "Picking cells at random"),
+    el("td", { class: "num" }, fmt(quiet.stages[0].mean.base_rate)),
+    el("td", { class: "num" }, (quiet.stages[0].mean.base_rate * k).toFixed(2)))];
+  for (const [key, title] of Object.entries(names)) {
+    const m = stage(quiet, key);
+    if (!m) continue;
+    rows.push(el("tr", {}, el("td", {}, title),
+      el("td", { class: "num" }, fmt(m.pr_auc), el("div", { class: "ci" }, ci(m.pr_auc_ci))),
+      el("td", { class: "num" }, perK(m), el("div", { class: "ci" },
+        `${(m.precision_at_k_ci[0] * k).toFixed(2)} – ${(m.precision_at_k_ci[1] * k).toFixed(2)}`))));
+  }
+  const out = [
+    el("h2", {}, "Is it only finding fires that are already burning?"),
+    el("p", { class: "status" },
+      `Mostly, yes. Of the ${k} cells the full model lists each day, ${mk.listed_continuing.toFixed(1)} ` +
+      `had a fire in the last 7 days, and ${mk.hits_continuing.toFixed(2)} of its ` +
+      `${mk.hits.toFixed(2)} daily hits came from them. Yet ${pct(quiet.share_of_fires)} of ` +
+      "next-day fires were in cells with no fire in the last week. The table below ranks only " +
+      "those quiet cells, with the same saved predictions."),
+    el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Ranking, quiet cells only"),
+        el("th", { class: "num" }, "PR-AUC (95% CI)"),
+        el("th", { class: "num" }, `Hits in the top ${k}, per day (95% CI)`))),
+      el("tbody", {}, ...rows))];
+  const human = quiet.comparisons.find((c) => c.name === "human_vs_fuel");
+  const weather = quiet.comparisons.find((c) => c.name === "weather_lift");
+  if (human && weather) {
+    out.push(el("p", { class: "headline" },
+      `On quiet cells, weather changes PR-AUC by ${signed(weather.delta_pr_auc)} ` +
+      `(95% CI ${ci(weather.delta_pr_auc_ci)}) and human proximity by ${signed(human.delta_pr_auc)} ` +
+      `(95% CI ${ci(human.delta_pr_auc_ci)}).`));
+  }
+  const fa = area && stage(area, "4b"), ca = area && stage(area, "climatology");
+  if (fa && ca) {
+    out.push(el("p", { class: "status" },
+      `Stricter still, with no fire in the cell or its neighbours for a week (${pct(area.share_of_fires)} ` +
+      `of next-day fires): the full model finds ${perK(fa)} of ${k} per day, the burn-rate map ` +
+      `${perK(ca)}, and random picking ${(fa.base_rate * k).toFixed(2)}.`));
+  }
+  const q = n.quiet_model?.comparisons?.find((c) => c.name === "quiet_training_4b");
+  if (q) {
+    out.push(el("p", { class: "status" },
+      `Training the full model on quiet cells only changes its hits in the top ${k} by ` +
+      `${(q.delta_precision_at_k * k).toFixed(2)} per day ` +
+      `(95% CI ${(q.delta_precision_at_k_ci[0] * k).toFixed(2)} – ` +
+      `${(q.delta_precision_at_k_ci[1] * k).toFixed(2)}).`));
+  }
+  return out;
 }
 
 function spatialSection(a) {

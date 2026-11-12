@@ -89,6 +89,10 @@ def create_app(regions: dict[str, Path] | Path, notes: dict[str, str] | None = N
     def ablation():
         return _passthrough("ablation.json", "ablation_not_built")
 
+    @app.get("/api/newfire")
+    def newfire():
+        return _passthrough("newfire.json", "newfire_not_built")
+
     @app.get("/api/methodology")
     def methodology():
         return _passthrough("methodology.json", "methodology_not_built")
