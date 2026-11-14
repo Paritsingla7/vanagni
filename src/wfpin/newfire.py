@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from wfpin.config import cli_args, paths
-from wfpin.evaluate import _ci, _load_predictions, precision_at_k_by_day
+from wfpin.evaluate import RankedAP, _ci, _load_predictions, precision_at_k_by_day
 from wfpin.features import LABEL
 from wfpin.train import _season_of
 
@@ -67,30 +67,6 @@ COMPARISONS = [
 
 
 # --- metrics ---------------------------------------------------------------------------
-
-
-class RankedAP:
-    """Average precision for one score vector under many row weightings.
-
-    Sorting once and re-using the order makes a bootstrap draw a pair of
-    cumulative sums. Equal to sklearn's average_precision_score with
-    sample_weight (ties share one threshold), which is what a resample with
-    replacement is: weight = how many times the row was drawn."""
-
-    def __init__(self, y: np.ndarray, score: np.ndarray):
-        order = np.argsort(-score, kind="stable")
-        s = score[order]
-        self.order = order
-        self.y = y[order].astype(float)
-        self.ends = np.flatnonzero(np.r_[s[1:] != s[:-1], True])  # last row of each tie group
-
-    def __call__(self, weight: np.ndarray | None = None) -> float:
-        w = np.ones(len(self.y)) if weight is None else weight[self.order].astype(float)
-        hits, seen = np.cumsum(w * self.y)[self.ends], np.cumsum(w)[self.ends]
-        if hits[-1] == 0:
-            return float("nan")
-        precision = np.divide(hits, seen, out=np.zeros_like(hits), where=seen > 0)
-        return float(np.sum(np.diff(hits, prepend=0.0) * precision) / hits[-1])
 
 
 def block_draws(dates: pd.Series, block_days: int, n: int, rng) -> tuple[np.ndarray, np.ndarray]:
