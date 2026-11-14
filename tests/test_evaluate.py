@@ -126,3 +126,35 @@ def test_known_limitations_are_each_regions_own():
         assert word not in od
     assert "Char Dham" in uk and "January 1 restart" in uk
     assert "Nov 1 - Jun 30" in od and "October 1 restart" in od
+
+
+def test_risk_files_carry_whether_the_cell_was_already_burning(tmp_path):
+    """The site's sheet can leave out already-burning cells only if each risk
+    file says which ones they were; without the panel the files keep two values."""
+    import json
+
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from wfpin.evaluate import RECENT_DAYS, recent_fire, write_risk_files
+
+    processed = tmp_path / "processed"
+    (processed / "predictions").mkdir(parents=True)
+    cfg = {**CONFIG, "paths": {"processed": str(processed)},
+           "evaluation": {**CONFIG["evaluation"], "test_seasons": [2024]}}
+    day = pd.Timestamp("2024-04-01")
+    pd.DataFrame({"cell_id": [1, 2], "date": day, LABEL: [True, False],
+                  "score": [0.9, 0.1]}).to_parquet(
+        processed / "predictions" / "stage_4b_season_2024.parquet")
+    gpd.GeoDataFrame({"cell_id": [1, 2]}, geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1)],
+                     crs="EPSG:4326").to_parquet(processed / "grid.geoparquet")
+    assert recent_fire(cfg) is None                      # no panel yet
+    write_risk_files(cfg, recent=recent_fire(cfg))
+    cells = json.loads((processed / "risk" / "2024-04-01.json").read_text())["cells"]
+    assert cells == {"1": [0.9, True], "2": [0.1, False]}
+
+    pd.DataFrame({"cell_id": [1, 2], "date": day, f"fire_count_{RECENT_DAYS}d": [3, 0]}
+                 ).to_parquet(processed / "panel.parquet")
+    write_risk_files(cfg, recent=recent_fire(cfg))
+    cells = json.loads((processed / "risk" / "2024-04-01.json").read_text())["cells"]
+    assert cells == {"1": [0.9, True, True], "2": [0.1, False, False]}

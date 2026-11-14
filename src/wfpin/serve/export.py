@@ -26,6 +26,7 @@ from wfpin.serve.api import STATIC_DIR, add_regions_arg, region_list, regions_fr
 KEEP = {".vercel", ".gitignore"}
 PAGES = ["index.html", "briefing.html"]
 REQUIRED = ["ablation.json", "methodology.json", "risk/index.json", "risk/grid.geojson"]
+OPTIONAL = ["newfire.json"]   # copied when built (python -m wfpin.newfire)
 
 
 def _copy_region(data_dir: Path, out: Path) -> dict:
@@ -33,6 +34,9 @@ def _copy_region(data_dir: Path, out: Path) -> dict:
     (out / "risk").mkdir(parents=True)
     for name in ("ablation.json", "methodology.json"):
         shutil.copy2(data_dir / name, out / name)
+    for name in OPTIONAL:
+        if (data_dir / name).exists():
+            shutil.copy2(data_dir / name, out / name)
     index = json.loads((data_dir / "risk" / "index.json").read_text())
     days = sorted(p for p in (data_dir / "risk").glob("*.json") if p.name != "index.json")
     in_range = [p for p in days

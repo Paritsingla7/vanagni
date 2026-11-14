@@ -89,6 +89,10 @@ def create_app(regions: dict[str, Path] | Path, notes: dict[str, str] | None = N
     def ablation():
         return _passthrough("ablation.json", "ablation_not_built")
 
+    @app.get("/api/newfire")
+    def newfire():
+        return _passthrough("newfire.json", "newfire_not_built")
+
     @app.get("/api/methodology")
     def methodology():
         return _passthrough("methodology.json", "methodology_not_built")
@@ -126,8 +130,9 @@ def create_app(regions: dict[str, Path] | Path, notes: dict[str, str] | None = N
         geometry = grid_features(rid)
         features = [
             {"type": "Feature", "geometry": geometry[cid],
-             "properties": {"cell_id": int(cid), "risk": r, "fire_next_day": y}}
-            for cid, (r, y) in payload["cells"].items()
+             "properties": {"cell_id": int(cid), "risk": v[0], "fire_next_day": v[1],
+                            **({"fire_recent": v[2]} if len(v) > 2 else {})}}
+            for cid, v in payload["cells"].items()
         ]
         return jsonify({"type": "FeatureCollection", "date": payload["date"], "features": features})
 

@@ -87,6 +87,11 @@ def test_static_export_mirrors_the_api(data_dir, tmp_path):
     out = tmp_path / "site"
     info = export_site({"uttarakhand": data_dir}, out)
     assert info == {"uttarakhand": {"days": 1, "seasons": [2024]}}
+    # The new-fire analysis is optional: absent here, copied once it has been built.
+    assert not (out / "data" / "uttarakhand" / "newfire.json").exists()
+    (data_dir / "newfire.json").write_text(json.dumps({"k": 20}))
+    export_site({"uttarakhand": data_dir}, out)
+    assert json.loads((out / "data" / "uttarakhand" / "newfire.json").read_text()) == {"k": 20}
     for page in ("index.html", "briefing.html"):
         assert 'data-static="1"' in (out / page).read_text(), page
     assert json.loads((out / "data" / "regions.json").read_text()) == {
@@ -100,3 +105,11 @@ def test_static_export_mirrors_the_api(data_dir, tmp_path):
     assert not (region / "risk" / "2023-01-01.json").exists()
     with pytest.raises(FileNotFoundError):
         export_site({"empty": tmp_path / "empty"}, tmp_path / "site2")
+
+
+def test_newfire_is_served_once_built(data_dir):
+    client = create_app(data_dir).test_client()
+    r = client.get("/api/newfire")
+    assert r.status_code == 503 and r.get_json()["error"] == "newfire_not_built"
+    (data_dir / "newfire.json").write_text(json.dumps({"k": 20}))
+    assert client.get("/api/newfire").get_json() == {"k": 20}

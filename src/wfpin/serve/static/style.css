@@ -181,7 +181,10 @@ figcaption { font-size: var(--step-small); color: var(--muted); margin-top: 10px
 .sheet-rows li .hit { font-weight: 600; color: var(--truth); }
 .sheet-rows li .miss { color: var(--muted); }
 .sheet-rows li.burned { background: #f7ddcf; }
+.sheet-rows li .recent { margin-left: 10px; color: var(--muted); font-size: .8125rem; }
 .sheet-foot { margin-top: 18px; font-size: 1.0625rem; }
+.sheet-quiet { display: flex; gap: 10px; align-items: baseline; margin-top: 18px; font-size: 1rem; cursor: pointer; }
+.sheet-quiet[hidden] { display: none; }
 
 /* ---- ledger: figures aligned on the decimal ---------------------------------------- */
 .ledger {

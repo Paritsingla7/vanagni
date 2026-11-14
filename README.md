@@ -34,6 +34,7 @@ cells are outlined, and orange dots are the fires detected the next day (11 of t
 | **Staged ablation** | Persistence → fire history → + weather → + fuel & terrain → + human proximity, plus a "full model minus weather" run so credit does not depend on the order features are added. |
 | **Operational baseline** | The Canadian Fire Weather Index, implemented from the published equations and checked against the published reference case, as a fixed-formula rule and as a model feature. |
 | **Rigour** | Rolling-origin evaluation over six seasons, 7-day block-bootstrap confidence intervals on every metric and every stage difference, a spatial-block holdout (whole 50 km blocks held out), label-threshold sensitivity runs, and automated leakage tests that gate the Methodology page. |
+| **Honesty checks** | `wfpin.newfire` re-ranks the saved predictions on cells that are not already burning, against a burn-rate map; `wfpin.satcheck` scores them against a second satellite. |
 | **Demo** | A read-only Flask API and four plain-JS screens (About, Risk Map, Ablation, Methodology) over pre-computed results. Nothing trains or scores on request. |
 | **A second region** | `config/odisha.yaml` plus a shared `config/defaults.yaml`: Odisha is built, modelled and evaluated by the same pipeline, with a fire season that wraps the new year. See [Scaling](#scaling). |
 
@@ -65,6 +66,14 @@ Odisha, mean over test seasons 2021–2024 (60,720 positive test cell-days; base
 | + fuel & terrain | 0.217 (0.171–0.242) |
 | + human proximity | 0.218 (0.170–0.242) |
 | full model minus weather | 0.191 (0.146–0.219) |
+
+**Read these scores with two cautions**, both measured in [REPORT.md](REPORT.md) §4.6–4.7:
+
+* Most of the top of the ranking is fires already in progress: about 13 of the 20 top cells each day
+  had a fire in the last week. On cells that were *not* already burning the full model finds about
+  1.2–1.4 fires in 20, against 0.1–0.2 by chance and 0.6–0.9 from a map of earlier seasons.
+* The label's satellite records about two-thirds of the fire cell-days that it and its sister
+  satellite see between them, so every score here is a lower bound.
 
 [REPORT.md](REPORT.md) has the full tables, the spatial holdout, the sensitivity runs and the limitations.
 

@@ -333,10 +333,25 @@ def build_methodology(config: dict, leakage: dict | None) -> dict:
     }
 
 
+RECENT_DAYS = 7  # "already burning": a detection in the cell this many days back, today included
+
+
+def recent_fire(config: dict) -> pd.DataFrame | None:
+    """(cell_id, date, fire_recent): was a fire detected in the cell in the last
+    RECENT_DAYS days, as known on `date`. None when the panel is not there."""
+    panel = paths(config).processed / "panel.parquet"
+    if not panel.exists():
+        return None
+    frame = pd.read_parquet(panel, columns=["cell_id", "date", f"fire_count_{RECENT_DAYS}d"])
+    return frame.assign(fire_recent=frame.pop(f"fire_count_{RECENT_DAYS}d") > 0)
+
+
 def write_risk_files(config: dict, predictions_dir: Path | None = None,
-                     out_dir: Path | None = None) -> int:
-    """FR-7.1: one small JSON per test date ({cell_id: [risk, fire_next_day]})
-    plus grid.geojson once; the API joins them per request, no scoring."""
+                     out_dir: Path | None = None, recent: pd.DataFrame | None = None) -> int:
+    """FR-7.1: one small JSON per test date ({cell_id: [risk, fire_next_day,
+    fire_recent]}) plus grid.geojson once; the API joins them per request, no
+    scoring. `fire_recent` (see recent_fire) lets the site say which listed
+    cells were already burning; it is left out when `recent` is None."""
     predictions_dir = predictions_dir or paths(config).predictions
     out_dir = out_dir or paths(config).risk
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -345,13 +360,19 @@ def write_risk_files(config: dict, predictions_dir: Path | None = None,
     ranges = []
     for season in config["evaluation"]["test_seasons"]:
         pred = _load_predictions(RISK_STAGE, season, "", predictions_dir)
+        extra = []
+        if recent is not None:
+            pred = pred.merge(recent, on=["cell_id", "date"], how="left")
+            extra = [pred["fire_recent"].fillna(False).astype(bool)]
+        pred = pred.assign(_extra=list(zip(*extra, strict=True)) if extra else [()] * len(pred))
         cells |= set(pred["cell_id"])
         ranges.append({"season": season, "start": pred["date"].min().date().isoformat(),
                        "end": pred["date"].max().date().isoformat()})
         for day, g in pred.groupby("date"):
             payload = {"date": day.date().isoformat(), "stage": RISK_STAGE, "season": season,
-                       "cells": {str(c): [round(float(r), 5), bool(y)] for c, r, y in
-                                 zip(g["cell_id"], g["score"], g[LABEL], strict=True)}}
+                       "cells": {str(c): [round(float(r), 5), bool(y), *map(bool, x)]
+                                 for c, r, y, x in zip(g["cell_id"], g["score"], g[LABEL],
+                                                       g["_extra"], strict=True)}}
             (out_dir / f"{day.date().isoformat()}.json").write_text(json.dumps(payload))
             n += 1
     # The API's 400 (outside the test window) vs 404 (inside it, file missing).
@@ -365,10 +386,15 @@ def write_risk_files(config: dict, predictions_dir: Path | None = None,
 def _add_args(parser) -> None:
     parser.add_argument("--skip-tests", action="store_true",
                         help="don't run the leakage tests (methodology shows not_run)")
+    parser.add_argument("--risk-only", action="store_true",
+                        help="only rewrite the per-date risk files (no re-scoring)")
 
 
 if __name__ == "__main__":
     cfg, args = cli_args("FR-5.1-5.5 + FR-7: evaluate all stages, write demo artifacts", _add_args)
+    if args.risk_only:
+        print(f"wrote {write_risk_files(cfg, recent=recent_fire(cfg))} risk files", flush=True)
+        sys.exit(0)
     ablation = build_ablation(cfg)
     processed = paths(cfg).processed
     (processed / "ablation.json").write_text(json.dumps(ablation, indent=2))
@@ -376,4 +402,5 @@ if __name__ == "__main__":
     (processed / "methodology.json").write_text(
         json.dumps(build_methodology(cfg, leakage), indent=2)
     )
-    print(f"wrote ablation.json, methodology.json, {write_risk_files(cfg)} risk files", flush=True)
+    n_risk = write_risk_files(cfg, recent=recent_fire(cfg))
+    print(f"wrote ablation.json, methodology.json, {n_risk} risk files", flush=True)
