@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score
 
+from wfpin.evaluate import RankedAP
 from wfpin.features import LABEL
-from wfpin.newfire import SUBSETS, RankedAP, block_draws, climatology, list_makeup
+from wfpin.newfire import SUBSETS, block_draws, climatology, list_makeup
 
 
 def test_ranked_ap_matches_sklearn_with_ties_and_on_a_resample():

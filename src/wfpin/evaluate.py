@@ -56,6 +56,30 @@ def precision_at_k_by_day(pred: pd.DataFrame, k: int) -> pd.Series:
     return pred.groupby("date").apply(one_day, include_groups=False)
 
 
+class RankedAP:
+    """Average precision for one score vector under many row weightings.
+
+    Sorting once and re-using the order makes a bootstrap draw a pair of
+    cumulative sums. Equal to sklearn's average_precision_score with
+    sample_weight (ties share one threshold), which is what a resample with
+    replacement is: weight = how many times the row was drawn."""
+
+    def __init__(self, y: np.ndarray, score: np.ndarray):
+        order = np.argsort(-score, kind="stable")
+        s = score[order]
+        self.order = order
+        self.y = y[order].astype(float)
+        self.ends = np.flatnonzero(np.r_[s[1:] != s[:-1], True])  # last row of each tie group
+
+    def __call__(self, weight: np.ndarray | None = None) -> float:
+        w = np.ones(len(self.y)) if weight is None else weight[self.order].astype(float)
+        hits, seen = np.cumsum(w * self.y)[self.ends], np.cumsum(w)[self.ends]
+        if hits[-1] == 0:
+            return float("nan")
+        precision = np.divide(hits, seen, out=np.zeros_like(hits), where=seen > 0)
+        return float(np.sum(np.diff(hits, prepend=0.0) * precision) / hits[-1])
+
+
 def _block_samples(dates: pd.Series, block_days: int, n: int, rng) -> list[np.ndarray]:
     """Row-index arrays for n block-bootstrap resamples: the test season cut
     into block_days-long blocks, drawn with replacement. Fire days cluster
@@ -89,7 +113,10 @@ def season_scores(preds: dict[str, pd.DataFrame], k: int, n_boot: int, block_day
     for stage, p in ordered.items():
         y, s = p[LABEL].to_numpy(dtype=int), p["score"].to_numpy()
         daily = precision_at_k_by_day(p, k).reindex(day_index).to_numpy()
-        boot_ap = np.array([average_precision_score(y[i], s[i]) for i in samples])
+        # A resample with replacement == weighting each row by how often it was drawn,
+        # so one sort serves every draw (about 20x faster than re-scoring each resample).
+        ranked = RankedAP(y, s)
+        boot_ap = np.array([ranked(np.bincount(i, minlength=len(y))) for i in samples])
         boot_pk = np.array([_resampled_day_mean(daily, day_of_row, i) for i in samples])
         out[stage] = {
             "pr_auc": float(average_precision_score(y, s)),
