@@ -30,6 +30,14 @@ regional dryness and cannot rank cells; learned models beat it by +0.14 to +0.15
 model, raw weather variables still beat the index (+0.017). The models transfer reasonably to
 unseen places when they have weather, and degrade sharply when they do not.
 
+**What the ranking is, and is not.** Most of what the model ranks highest is already burning: of
+its 20 top cells each day, about 13 had a fire in the last week, and they supply over nine in ten
+of its hits. Ranking only the cells that were *not* already burning, it finds about 1.2–1.4 fires
+in 20, against 0.1–0.2 by chance and 0.6–0.9 from a map of where it burned in earlier seasons
+(section 4.6). The hypothesis result is the same on those cells. Separately, the label's one
+satellite records only about two-thirds of the fire cell-days that it and its sister satellite
+see between them (section 4.7).
+
 The negative result is the finding. The hypothesis was stated before the evaluation, the
 evaluation was built to be able to refute it, and the leakage that would have flattered the
 result is tested for, not assumed away.
@@ -188,6 +196,76 @@ stops.
   use a held-out cell's own burn history and so lean on place features. Even there weather and fuel &
   terrain each add about eight times as much.
 
+### 4.6 Is it only finding fires that are already burning?
+
+The evaluation above ranks every cell together, so a model can score well by naming the cells that
+burned yesterday, which a forest officer already knows. `python -m wfpin.newfire` re-ranks the
+*same saved predictions* on cell-days split by what was known that day. A cell is **quiet** if it
+had no detection in the last 7 days (today included), and a **quiet area** if its neighbours had
+none either. No model is re-fitted.
+
+| | Uttarakhand | Odisha |
+|---|---|---|
+| Of the full model's top 20 each day, already burning (fire in the last 7 days) | 12.7 | 13.3 |
+| Its hits per day, and how many came from those cells | 2.56, of which 2.42 | 3.23, of which 2.96 |
+| Share of next-day fires that were in quiet cells | 52 % | 49 % |
+| Share that were in quiet areas | 18 % | 16 % |
+
+So the published list is mostly a list of fires in progress, while half of tomorrow's fires start
+somewhere quiet. Ranking the quiet cells alone (hits in the top 20 per day, 95 % CI):
+
+| Ranking, quiet cells only | Uttarakhand | Odisha |
+|---|---|---|
+| Picking at random | 0.19 | 0.10 |
+| Burn-rate map (earlier seasons' burn rate × time of season) | 0.87 (0.68–1.09) | 0.55 (0.44–0.67) |
+| Fire-history model | 1.10 (0.90–1.33) | 1.32 (1.10–1.56) |
+| + weather | 1.23 (0.99–1.48) | 1.28 (1.07–1.51) |
+| + fuel & terrain | 1.25 (1.02–1.51) | 1.39 (1.16–1.63) |
+| + human proximity (full model) | 1.23 (0.99–1.48) | 1.39 (1.17–1.63) |
+| Full model, quiet areas only | 0.43 (random 0.07, map 0.33) | 0.53 (random 0.03, map 0.26) |
+
+* **There is real skill on new fires, and it is modest.** The full model finds six to fourteen times
+  what chance would, and +0.36 (Uttarakhand) and +0.84 (Odisha) hits a day more than the burn-rate
+  map, the knowledge a division already has. That is still about one fire in twenty cells.
+* **The hypothesis result holds on new fires.** On quiet cells weather adds +0.025 PR-AUC
+  (0.018–0.030) in Uttarakhand and +0.011 (0.006–0.016) in Odisha; human proximity adds +0.002
+  (0.000–0.003) and +0.001 (0.000–0.001): just detectable, and about fourteen times smaller than
+  weather's. Human proximity does not explain where fires *start* either.
+* **Averages hide the days that matter.** On a peak day the quiet-cell list does far better than
+  its average: 4 of 20 on 20 April 2024 in Uttarakhand and 7 of 20 on 29 March 2024 in Odisha,
+  against 0.4 and 0.5 by chance.
+* **Training on quiet cells only does not help.** Re-fitting the learned stages on quiet cell-days
+  alone (Uttarakhand) changed the full model's quiet-cell PR-AUC by −0.004 (−0.007 to −0.002) and
+  its hits by −0.06 a day (−0.12 to +0.00). The limit is the information, not the training target.
+
+### 4.7 One satellite misses about a third of the fires
+
+The label is a detection by Suomi-NPP alone. The raw download also holds NOAA-20, the same sensor
+on a sister satellite about 50 minutes apart. `python -m wfpin.satcheck` passes both through the
+label's filters and scores the saved full-model predictions against each.
+
+| | Uttarakhand | Odisha |
+|---|---|---|
+| Fire cell-days seen by either satellite that Suomi-NPP recorded | 66 % | 61 % |
+| Suomi-NPP fire cell-days also seen by NOAA-20 the same day | 52 % | 38 % |
+| PR-AUC against Suomi-NPP's next-day fires (the label) | 0.190 | 0.218 |
+| PR-AUC against NOAA-20's next-day fires | 0.194 | 0.208 |
+| PR-AUC against a fire seen by either | 0.242 | 0.283 |
+| Hits in the top 20 per day, either satellite | 3.6 (label: 2.6) | 4.8 (label: 3.2) |
+
+* **Each satellite misses about a third of what the two see together**, and they agree on only
+  about half (Uttarakhand) or two-fifths (Odisha) of each other's fire cell-days. Counting either
+  satellite adds 51 % (Uttarakhand) and
+  64 % (Odisha) more fire cell-days than the label has. Many of the model's "misses" are fires the
+  label's satellite did not record, so the scores in this report are lower bounds on how often a
+  listed cell really burned.
+* **The model transfers to the other satellite unchanged.** It was trained and fed on Suomi-NPP
+  and ranks NOAA-20's fires equally well. That matters because Suomi-NPP is the older satellite: on
+  12 November 2026 its near-real-time feed had delivered nothing since 2 November, while NOAA-20's
+  was current.
+* A label built from both satellites (available from 2018) is the obvious next experiment. It was
+  not done here: it changes every number in this report.
+
 ## 5. Interpretation
 
 1. **Weather, not human proximity, carries the next-day signal.** Fire history carries most of the
@@ -200,7 +278,11 @@ stops.
    known. Most human-caused ignition is plausibly decided by *timing* (harvest, litter clearing,
    collection seasons), which the data here cannot express: the fire calendar is one state-wide
    window. The timing half of the hypothesis is untested, not refuted.
-3. **The operational index is a floor, not a competitor.** The Fire Weather Index loses to simple
+3. **The ranking is strongest where it is least needed.** Its top of the list is fires in progress.
+   On cells that are not already burning it beats both chance and a burn-rate map, the map by
+   roughly one extra fire found every one to three days of twenty-cell lists. Useful as a
+   tiebreaker for a patrol plan; not yet an early warning.
+4. **The operational index is a floor, not a competitor.** The Fire Weather Index loses to simple
    persistence because it does not distinguish cells; a learned model that ranks cells and uses
    weather beats it by +0.14 to +0.15, and still adds +0.017 beyond it when the index is available as
    a feature.
@@ -212,6 +294,8 @@ stops.
   (base rates 0.9 % and 0.55 %). Odisha's fire calendar is also a single provisional state-wide window.
 * **The label is any vegetation fire seen by one satellite**, not a fire of known cause. It misses
   fires hidden by cloud or between overpasses and cannot separate human from natural ignition.
+  It records about two-thirds of the fire cell-days that it and its sister satellite see between
+  them (section 4.7).
 * **Weather is coarser than the grid** (≈ 9–11 km vs 5 km): neighbouring cells share a sample.
 * **Road and settlement distances use today's OpenStreetMap** for 2017–2026, so roads built in the window
   (the Char Dham highway, for example) are treated as always present; the OSM extract stops at the state
@@ -253,8 +337,14 @@ state spans two UTM zones. Its fire season runs November to June and wraps the n
 folds and FWI handle that (a season is labelled by the year it ends in, and the FWI restarts on
 Oct 1). The results are in section 4.5. The natural next work, in order:
 
-1. **Live daily scoring** from a weather *forecast* (reanalysis is not available at prediction time),
-   reporting the drop in skill honestly, with a public scorecard of yesterday's hits.
-2. **District-level human-ignition calendars**, to test the timing half of the hypothesis.
-3. **A forest-type map** (chir pine, sal) and **calibrated probabilities**, so scores can be read as
+1. **A label from both VIIRS satellites** (section 4.7), which should both raise and steady every
+   score, and frees the project from depending on the older satellite.
+2. **A list of new places**, not fires in progress (section 4.6): rank and grade the cells that are
+   not already burning, by forest division rather than state-wide.
+3. **Live daily scoring** from a weather *forecast* (reanalysis is not available at prediction time),
+   reporting the drop in skill honestly, with a public scorecard of yesterday's hits. Checked on
+   12 November 2026: a free forecast source carries all six weather inputs, and NASA's
+   near-real-time feed is current for NOAA-20.
+4. **District-level human-ignition calendars**, to test the timing half of the hypothesis.
+5. **A forest-type map** (chir pine, sal) and **calibrated probabilities**, so scores can be read as
    risk rather than rank.

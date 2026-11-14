@@ -676,14 +676,15 @@ function newFireSection(n) {
   if (!quiet || !mk) return [];
   const k = n.k, pct = (x) => `${(x * 100).toFixed(0)}%`;
   const stage = (sub, name) => (sub.stages.find((s) => s.stage === name) || {}).mean;
-  const names = { climatology: "Burn-rate map (where it burned in earlier seasons)",
-                  "2": "Fire history model", "3": "+ Weather", "4a": "+ Fuel & terrain",
-                  "4b": "+ Human proximity" };
+  // An array, not an object: object keys that look like numbers would sort first.
+  const names = [["climatology", "Burn-rate map (where it burned in earlier seasons)"],
+                 ["2", "Fire history model"], ["3", "+ Weather"], ["4a", "+ Fuel & terrain"],
+                 ["4b", "+ Human proximity"]];
   const perK = (m) => (m.precision_at_k * k).toFixed(2);
   const rows = [el("tr", {}, el("td", {}, "Picking cells at random"),
     el("td", { class: "num" }, fmt(quiet.stages[0].mean.base_rate)),
     el("td", { class: "num" }, (quiet.stages[0].mean.base_rate * k).toFixed(2)))];
-  for (const [key, title] of Object.entries(names)) {
+  for (const [key, title] of names) {
     const m = stage(quiet, key);
     if (!m) continue;
     rows.push(el("tr", {}, el("td", {}, title),
