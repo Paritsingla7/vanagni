@@ -72,3 +72,14 @@ def test_list_makeup_counts_hits_from_already_burning_cells():
     m = list_makeup(frame, "4b", k=2)
     assert m == {"listed_per_day": 2, "listed_continuing": 1.0, "hits": 2.0,
                  "hits_continuing": 1.0, "hits_quiet": 1.0}
+
+
+def test_labelcheck_only_changes_the_satellites():
+    from wfpin.config import load_config
+    from wfpin.labelcheck import SATELLITES, both_config
+    cfg = load_config()
+    both = both_config(cfg)
+    assert both["label"]["satellites"] == SATELLITES
+    assert cfg["label"]["satellites"] == ["N"]            # the headline config is untouched
+    assert {k: v for k, v in both["label"].items() if k != "satellites"} == \
+           {k: v for k, v in cfg["label"].items() if k != "satellites"}

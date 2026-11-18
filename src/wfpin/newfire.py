@@ -191,17 +191,19 @@ def _mean_entry(rows: list[dict], draws: dict, k: int) -> dict:
 
 
 def analyse(config: dict, panel: pd.DataFrame, predictions_dir: Path | None = None,
-            seed: int = 0) -> dict:
+            seed: int = 0, tag: str = "", stages: list[str] | None = None) -> dict:
+    """`tag` / `stages` re-score a side run (e.g. a different label) instead of the headline
+    one; `panel` must then be that run's panel, so "already burning" uses its own fires."""
     ev = config["evaluation"]
     k, n_boot = ev["precision_at_k"], ev["bootstrap_samples"]
     block_days = ev["bootstrap_block_days"]
     predictions_dir = predictions_dir or paths(config).predictions
-    stages = list(config["ablation"]["stages"])
+    stages = stages or list(config["ablation"]["stages"])
     names = [*stages, CLIMATOLOGY]
     rng = np.random.default_rng(seed)
     per_season, makeup = {}, {}
     for season in ev["test_seasons"]:
-        frame = season_frame(panel, season, stages, predictions_dir)
+        frame = season_frame(panel, season, stages, predictions_dir, tag)
         per_season[season] = season_scores(frame, names, k, n_boot, block_days, rng)
         makeup[season] = list_makeup(frame, "4b" if "4b" in stages else stages[-1], k)
         print(f"[season {season}] {len(frame):,} test rows scored", flush=True)
