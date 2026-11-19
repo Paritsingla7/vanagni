@@ -158,3 +158,27 @@ def test_risk_files_carry_whether_the_cell_was_already_burning(tmp_path):
     write_risk_files(cfg, recent=recent_fire(cfg))
     cells = json.loads((processed / "risk" / "2024-04-01.json").read_text())["cells"]
     assert cells == {"1": [0.9, True, True], "2": [0.1, False, False]}
+
+
+def test_block_counts_describe_the_same_draws_as_block_samples():
+    from wfpin.evaluate import _block_counts, _block_samples
+    dates = pd.Series(pd.date_range("2024-02-15", periods=40).repeat(3))
+    samples = _block_samples(dates, 7, 20, np.random.default_rng(5))
+    block, counts = _block_counts(dates, 7, 20, np.random.default_rng(5))
+    for rows, c in zip(samples, counts, strict=True):
+        assert (np.bincount(rows, minlength=len(dates)) == c[block]).all()
+
+
+def test_batched_ap_matches_one_draw_at_a_time_on_every_device():
+    from wfpin.evaluate import RankedAP, _block_counts, resolve_array_device
+    rng = np.random.default_rng(0)
+    dates = pd.Series(pd.date_range("2024-02-15", periods=60).repeat(50))
+    y = (rng.random(len(dates)) < 0.05).astype(float)
+    score = np.round(rng.random(len(dates)), 2)          # ties
+    block, counts = _block_counts(dates, 7, 40, rng)
+    ap = RankedAP(y, score)
+    one_by_one = np.array([ap(c[block]) for c in counts])
+    devices = {"cpu", resolve_array_device("auto")}
+    for device in devices:
+        assert np.allclose(ap.batch(counts, block, device), one_by_one, rtol=0, atol=1e-12,
+                           equal_nan=True), device

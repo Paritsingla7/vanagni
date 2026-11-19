@@ -15,6 +15,7 @@ risk + ground truth for the map, FR-7.1).
 """
 from __future__ import annotations
 
+import functools
 import json
 import subprocess
 import sys
@@ -79,6 +80,50 @@ class RankedAP:
         precision = np.divide(hits, seen, out=np.zeros_like(hits), where=seen > 0)
         return float(np.sum(np.diff(hits, prepend=0.0) * precision) / hits[-1])
 
+    def batch(self, counts: np.ndarray, block: np.ndarray, device: str = "cpu") -> np.ndarray:
+        """AP for every block-bootstrap draw at once: draw d weights row i by
+        counts[d, block[i]]. Same arithmetic as __call__, many draws per pass;
+        on the GPU when `device` is "cuda". NaN where a draw has no fires."""
+        xp = _array_module(device)
+        y, ends = xp.asarray(self.y), xp.asarray(self.ends)
+        blk, cnt = xp.asarray(block[self.order]), xp.asarray(counts)
+        # ~6 float64 copies of a (draws x rows) chunk are alive at once: keep that under
+        # ~1 GB so it fits a small GPU (and stays modest on the CPU).
+        chunk = max(1, int(1e9 // (6 * 8 * len(self.y))))
+        out = []
+        for start in range(0, len(counts), chunk):
+            w = cnt[start:start + chunk][:, blk].astype(xp.float64)
+            hits = xp.cumsum(w * y, axis=1)[:, ends]
+            seen = xp.cumsum(w, axis=1)[:, ends]
+            precision = xp.where(seen > 0, hits / xp.where(seen > 0, seen, 1.0), 0.0)
+            step = xp.diff(hits, axis=1, prepend=0.0)
+            total = hits[:, -1]
+            ap = (step * precision).sum(axis=1) / xp.where(total > 0, total, 1.0)
+            out.append(xp.where(total > 0, ap, xp.nan))
+        result = xp.concatenate(out)
+        return result.get() if xp is not np else result
+
+
+@functools.cache
+def resolve_array_device(requested: str = "auto") -> str:
+    """`evaluation.device`: "cpu", "cuda", or "auto" (the GPU when CuPy is installed and
+    can run there, else the CPU). Scoring results are the same either way."""
+    if requested != "auto":
+        return requested
+    try:
+        import cupy
+        cupy.arange(2).sum().item()        # a real round trip, not just an import
+        return "cuda"
+    except Exception:   # noqa: BLE001 -- no CuPy, no driver or no GPU: use the CPU
+        return "cpu"
+
+
+def _array_module(device: str):
+    if device == "cuda":
+        import cupy
+        return cupy
+    return np
+
 
 def _block_samples(dates: pd.Series, block_days: int, n: int, rng) -> list[np.ndarray]:
     """Row-index arrays for n block-bootstrap resamples: the test season cut
@@ -90,12 +135,23 @@ def _block_samples(dates: pd.Series, block_days: int, n: int, rng) -> list[np.nd
             for _ in range(n)]
 
 
+def _block_counts(dates: pd.Series, block_days: int, n: int, rng) -> tuple[np.ndarray, np.ndarray]:
+    """The draws of _block_samples, as counts: (block index of each row, n x n_blocks times
+    each block was drawn). Consumes `rng` exactly as _block_samples does, so both describe
+    the same resamples."""
+    raw = ((dates - dates.min()).dt.days // block_days).to_numpy()
+    blocks, block = np.unique(raw, return_inverse=True)
+    counts = np.stack([np.bincount(rng.integers(0, len(blocks), len(blocks)),
+                                   minlength=len(blocks)) for _ in range(n)])
+    return block, counts
+
+
 def _ci(samples: np.ndarray) -> list[float]:
     return [float(np.percentile(samples, 2.5)), float(np.percentile(samples, 97.5))]
 
 
 def season_scores(preds: dict[str, pd.DataFrame], k: int, n_boot: int, block_days: int,
-                  rng) -> dict[str, dict]:
+                  rng, device: str = "cpu") -> dict[str, dict]:
     """Point metrics + bootstrap draws for every stage of one season. All
     stages must cover exactly the same test rows -- the draws are paired."""
     ordered = {
@@ -105,19 +161,20 @@ def season_scores(preds: dict[str, pd.DataFrame], k: int, n_boot: int, block_day
     for stage, p in ordered.items():
         if not p[["cell_id", "date"]].equals(ref[["cell_id", "date"]]):
             raise ValueError(f"stage {stage} predictions cover different rows than the others")
-    samples = _block_samples(ref["date"], block_days, n_boot, rng)
+    block, counts = _block_counts(ref["date"], block_days, n_boot, rng)
     day_index = pd.Index(sorted(ref["date"].unique()))
     day_of_row = day_index.get_indexer(ref["date"])
+    # Each day lies in one block, so a draw weights a day by its block's count.
+    day_weight = counts[:, block[np.unique(day_of_row, return_index=True)[1]]]
 
     out = {}
     for stage, p in ordered.items():
         y, s = p[LABEL].to_numpy(dtype=int), p["score"].to_numpy()
         daily = precision_at_k_by_day(p, k).reindex(day_index).to_numpy()
         # A resample with replacement == weighting each row by how often it was drawn,
-        # so one sort serves every draw (about 20x faster than re-scoring each resample).
-        ranked = RankedAP(y, s)
-        boot_ap = np.array([ranked(np.bincount(i, minlength=len(y))) for i in samples])
-        boot_pk = np.array([_resampled_day_mean(daily, day_of_row, i) for i in samples])
+        # so one sort serves every draw, and the draws are scored together.
+        boot_ap = RankedAP(y, s).batch(counts, block, device)
+        boot_pk = (day_weight @ daily) / day_weight.sum(axis=1)
         out[stage] = {
             "pr_auc": float(average_precision_score(y, s)),
             "precision_at_k": float(daily.mean()),
@@ -164,7 +221,8 @@ def evaluate(config: dict, stages: list[str] | None = None, tag: str = "",
     for season in ev["test_seasons"]:
         preds = {s: _load_predictions(s, season, tag, predictions_dir) for s in stages}
         per_season[season] = season_scores(preds, ev["precision_at_k"], ev["bootstrap_samples"],
-                                           ev["bootstrap_block_days"], rng)
+                                           ev["bootstrap_block_days"], rng,
+                                           device=resolve_array_device(ev.get("device", "auto")))
 
     stage_entries = []
     for stage in stages:

@@ -34,7 +34,13 @@ import numpy as np
 import pandas as pd
 
 from wfpin.config import cli_args, paths
-from wfpin.evaluate import RankedAP, _ci, _load_predictions, precision_at_k_by_day
+from wfpin.evaluate import (
+    RankedAP,
+    _ci,
+    _load_predictions,
+    precision_at_k_by_day,
+    resolve_array_device,
+)
 from wfpin.features import LABEL
 from wfpin.train import _season_of
 
@@ -130,8 +136,10 @@ def season_frame(panel: pd.DataFrame, season: int, stages: list[str], prediction
 
 
 def season_scores(frame: pd.DataFrame, names: list[str], k: int, n_boot: int, block_days: int,
-                  rng, subsets: dict | None = None) -> dict:
-    """{subset: {stage: metrics + bootstrap draws}} for one season."""
+                  rng, subsets: dict | None = None, device: str | None = None) -> dict:
+    """{subset: {stage: metrics + bootstrap draws}} for one season. `device` scores the
+    draws on "cuda" or "cpu"; None picks the GPU when one is usable."""
+    device = device or resolve_array_device("auto")
     block, counts = block_draws(frame["date"], block_days, n_boot, rng)
     out = {}
     for subset, (mask_of, _) in (subsets or SUBSETS).items():
@@ -156,7 +164,7 @@ def season_scores(frame: pd.DataFrame, names: list[str], k: int, n_boot: int, bl
                 "base_rate": float(y.mean()),
                 "n_positive": int(y.sum()),
                 "n_days": len(day_index),
-                "_boot_pr_auc": np.array([ap(c[block_of_row]) for c in counts]),
+                "_boot_pr_auc": ap.batch(counts, block_of_row, device),
                 "_boot_precision_at_k": (day_w @ daily) / day_w.sum(axis=1),
             }
     return out
