@@ -51,12 +51,57 @@ def build(config: dict) -> None:
     build_panel_from_files(both_config(config), out_path=out)
 
 
-def train(config: dict, min_season: int) -> None:
+def train(config: dict, min_season: int, panel_name: str = PANEL, tag: str = TAG) -> None:
     from wfpin.train import _season_of, load_panel, run
-    panel = load_panel(paths(config).processed / PANEL)
+    panel = load_panel(paths(config).processed / panel_name)
     panel = panel[_season_of(panel) >= min_season]
     stages = [s for s in STAGES if s in config["ablation"]["stages"]]
-    run(config, panel, stages, TAG)
+    run(config, panel, stages, tag)
+
+
+def control_tag(min_season: int) -> str:
+    return f"_n{min_season}"
+
+
+def paired(config: dict, a: dict, b: dict, seed: int = 0) -> dict:
+    """a minus b, full model, on the same rows and the same label: per season and the mean
+    with a paired block-bootstrap CI. `a` / `b` map season -> prediction frame."""
+    ev = config["evaluation"]
+    k = ev["precision_at_k"]
+    rng = np.random.default_rng(seed)
+    per = {s: season_scores({"a": a[s], "b": b[s]}, k, ev["bootstrap_samples"],
+                            ev["bootstrap_block_days"], rng) for s in a}
+    out = {"per_season": {str(s): {"a": v["a"]["pr_auc"], "b": v["b"]["pr_auc"]}
+                          for s, v in per.items()}}
+    for metric in ("pr_auc", "precision_at_k"):
+        key = f"_boot_{metric}"
+        out[metric] = {
+            "a": float(np.mean([v["a"][metric] for v in per.values()])),
+            "b": float(np.mean([v["b"][metric] for v in per.values()])),
+            "delta_ci": _ci(np.mean([v["a"][key] - v["b"][key] for v in per.values()], axis=0)),
+        }
+        out[metric]["delta"] = out[metric]["a"] - out[metric]["b"]
+    return out
+
+
+def control(config: dict, min_season: int) -> dict:
+    """Separates the two changes in this run. The headline label, trained from the same
+    season: (1) control vs headline on the headline label = the cost of the shorter
+    window; (2) two-satellite model vs control on the two-satellite label = the label's
+    own effect, with the window held fixed."""
+    tag = control_tag(min_season)
+    train(config, min_season, "panel.parquet", tag)
+    pred_dir = paths(config).predictions
+    seasons = config["evaluation"]["test_seasons"]
+    load = {t: {s: _load_predictions("4b", s, t, pred_dir) for s in seasons}
+            for t in ("", tag, TAG)}
+    on_both_label = {s: load[tag][s].drop(columns=LABEL).merge(
+        load[TAG][s][["cell_id", "date", LABEL]], on=["cell_id", "date"]) for s in seasons}
+    return {
+        "tag": tag,
+        "window_cost": paired(config, load[tag], load[""]),
+        "label_effect": paired(config, load[TAG], on_both_label),
+    }
 
 
 def vs_headline(config: dict, seed: int = 0) -> dict:
@@ -110,12 +155,15 @@ def check(config: dict, min_season: int) -> dict:
         "evaluation": evaluate(both_config(config), stages=stages, tag=TAG),
         "newfire": analyse(config, panel, tag=TAG, stages=stages),
         "vs_headline": vs_headline(config),
+        "control": control(config, min_season),
     }
 
 
 def _add_args(parser) -> None:
     parser.add_argument("--min-season", type=int, default=2019,
                         help="first season used for training (NOAA-20 starts April 2018)")
+    parser.add_argument("--only-control", action="store_true",
+                        help="add the same-window control to an existing labelcheck.json")
 
 
 if __name__ == "__main__":
@@ -129,5 +177,10 @@ if __name__ == "__main__":
             return [public(v) for v in x]
         return x
 
-    out.write_text(json.dumps(public(check(cfg, args.min_season)), indent=2, default=float))
+    if args.only_control:
+        result = json.loads(out.read_text())
+        result["control"] = control(cfg, args.min_season)
+    else:
+        result = check(cfg, args.min_season)
+    out.write_text(json.dumps(public(result), indent=2, default=float))
     print(f"wrote {out}")
