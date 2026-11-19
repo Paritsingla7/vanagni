@@ -146,3 +146,7 @@ model:
   colsample_bytree: 0.8
   tree_method: hist
   random_state: 42
+  # "auto" trains on the GPU when XGBoost can use one, else the CPU; "cpu" or "cuda" force
+  # one. The published results were trained on the CPU: the GPU samples rows differently,
+  # so its models are close but not bit-identical. Each model's meta file records its device.
+  device: auto
