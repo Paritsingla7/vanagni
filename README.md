@@ -86,6 +86,19 @@ pip install -e .
 make lint test                           # ruff + the test suite, leakage tests included
 ```
 
+**On an NVIDIA GPU (optional).** Training uses the GPU automatically when XGBoost can (`model.device:
+auto`). The evaluation's bootstrap does too once CuPy is installed (`evaluation.device: auto`), and
+gives the same numbers as on the CPU. Pick the CuPy build for your CUDA version, and keep it at 13.x
+while the environment pins NumPy 1.26 (CuPy 14 needs NumPy 2):
+
+```bash
+pip install "cupy-cuda13x==13.6.0"       # or cupy-cuda12x for CUDA 12
+```
+
+Models trained on the GPU are close to, not bit-identical with, CPU-trained ones (the GPU samples
+rows differently); the published results were trained on the CPU, and each model's meta file
+records its device.
+
 The data is not in the repo (it is large and reproducible). To rebuild everything for Uttarakhand:
 
 ```bash

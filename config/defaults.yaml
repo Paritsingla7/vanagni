@@ -84,6 +84,9 @@ evaluation:
   # (fire days cluster, so resampling single days would understate noise).
   bootstrap_samples: 1000
   bootstrap_block_days: 7
+  # Where the bootstrap draws are scored: "auto" (the GPU when CuPy can use one, else the
+  # CPU), "cpu" or "cuda". Same numbers either way; only the speed differs.
+  device: auto
   # Stage-to-stage deltas reported with paired bootstrap CIs (a minus b).
   # human_vs_fuel is the hypothesis test; cost_of_* is the FR-4.5
   # order-robustness check ("minus human" is 4a itself).
