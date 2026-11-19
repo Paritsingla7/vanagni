@@ -9,7 +9,7 @@ import pytest
 from wfpin.config import load_config
 from wfpin.features import CELL_BURN_RATE, FAMILIES, LABEL, add_fold_features, stage_features
 from wfpin.panel import build_panel
-from wfpin.train import folds, run
+from wfpin.train import fit_stage, folds, run
 
 CONFIG = load_config()
 
@@ -212,3 +212,15 @@ def test_load_panel_keeps_the_season_column(tmp_path):
     # an older panel without the column still loads (folds fall back to the calendar year)
     panel.drop(columns="season").to_parquet(tmp_path / "old.parquet")
     assert "season" not in load_panel(tmp_path / "old.parquet").columns
+
+
+def test_device_setting_is_resolved_and_recorded():
+    from wfpin.train import resolve_device
+    assert resolve_device("cpu") == "cpu"
+    assert resolve_device("auto") in {"cpu", "cuda"}
+    # The default config says auto; a model reports the device it actually trained on.
+    assert CONFIG["model"]["device"] == "auto"
+    rng = np.random.default_rng(0)
+    train = pd.DataFrame({"a": rng.random(200), LABEL: rng.random(200) < 0.2})
+    model = fit_stage(train, ["a"], {**CONFIG["model"], "n_estimators": 2, "device": "cpu"})
+    assert model.get_params()["device"] == "cpu"

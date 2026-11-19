@@ -12,7 +12,9 @@ test-season predictions -- evaluate.py scores those files, it never re-fits.
 """
 from __future__ import annotations
 
+import functools
 import json
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -60,12 +62,32 @@ def folds(panel: pd.DataFrame, config: dict) -> Iterator[tuple[int, pd.DataFrame
         yield season, train, test
 
 
+@functools.cache
+def resolve_device(requested: str = "auto") -> str:
+    """`model.device`: "cpu", "cuda", or "auto" (the GPU when XGBoost can train on one,
+    else the CPU). Probed once with a tiny fit, so a missing driver falls back cleanly."""
+    if requested != "auto":
+        return requested
+    if not xgb.build_info().get("USE_CUDA"):
+        return "cpu"
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")      # "no visible GPU, using CPU" counts as a no
+            xgb.XGBClassifier(n_estimators=1, device="cuda", tree_method="hist").fit(
+                np.array([[0.0], [1.0]]), np.array([0, 1]))
+        return "cuda"
+    except Exception:   # noqa: BLE001 -- any failure to train on the GPU means use the CPU
+        return "cpu"
+
+
 def fit_stage(train: pd.DataFrame, features: list[str], model_cfg: dict) -> xgb.XGBClassifier:
-    """FR-4.2: XGBoost with scale_pos_weight from *this* training split."""
+    """FR-4.2: XGBoost with scale_pos_weight from *this* training split. The GPU and the
+    CPU sample rows differently, so their models are close but not bit-identical."""
     y = train[LABEL].astype(int)
     pos = int(y.sum())
+    cfg = {**model_cfg, "device": resolve_device(model_cfg.get("device", "cpu"))}
     model = xgb.XGBClassifier(
-        **model_cfg,
+        **cfg,
         objective="binary:logistic",
         eval_metric="aucpr",
         scale_pos_weight=(len(y) - pos) / max(pos, 1),
@@ -102,6 +124,10 @@ def score_stage(config: dict, stage: str, train: pd.DataFrame, test: pd.DataFram
     model = fit_stage(train, features, config["model"])
     gain = map(float, model.feature_importances_)
     meta["importance_gain"] = dict(zip(features, gain, strict=True))
+    meta["device"] = model.get_params()["device"]
+    # Score on the CPU: the test frame lives in host memory, and moving it to the GPU for
+    # one pass costs more than it saves (and XGBoost warns about the mismatch).
+    model.set_params(device="cpu")
     return model.predict_proba(test[features].astype("float32"))[:, 1], meta, model
 
 
