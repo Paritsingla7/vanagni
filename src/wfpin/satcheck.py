@@ -1,12 +1,11 @@
-"""Could another VIIRS satellite stand in for Suomi-NPP?
+"""How much does each VIIRS satellite see on its own?
 
-The label is Suomi-NPP only (config `label.satellites`). A live system
-depends on whichever satellite still delivers near-real-time data, so this
-asks two things of the detections already downloaded:
+A live system depends on whichever satellite still delivers near-real-time
+data, so this asks two things of the detections already downloaded:
 
 1. Do the satellites agree on which cell-days burned (same filters, same grid)?
-2. Do the saved full-model predictions -- trained and fed on Suomi-NPP --
-   rank the other satellite's next-day fires as well as Suomi-NPP's?
+2. How well do the saved full-model predictions rank the next-day fires of each
+   satellite alone, and of either?
 
 Nothing is re-fitted. Writes <processed>/satellites.json.
 
@@ -44,9 +43,9 @@ def _next_day_label(pred: pd.DataFrame, days: pd.DataFrame) -> np.ndarray:
     return rows.isin(key)
 
 
-def check(config: dict, other: str = "N20") -> dict:
+def check(config: dict, own: str = "N", other: str = "N20") -> dict:
     p, k = paths(config), config["evaluation"]["precision_at_k"]
-    own = config["label"]["satellites"][0]
+    labelled_by = set(config["label"]["satellites"])
     static = pd.read_parquet(p.processed / "static_layers.parquet")
     fires = pd.read_csv(p.raw / "fire/firms_viirs.csv")
     state = gpd.read_file(p.raw / "osm/osm_state.gpkg")
@@ -57,9 +56,11 @@ def check(config: dict, other: str = "N20") -> dict:
         pred = _load_predictions(RISK_STAGE, season, "", p.predictions)
         pred = pred[pred["cell_id"].isin(scored)].reset_index(drop=True)
         y = {s: _next_day_label(pred, d) for s, d in days.items()}
-        if not np.array_equal(y[own], pred[LABEL].to_numpy(dtype=bool)):
-            raise ValueError(f"season {season}: rebuilt {own} label differs from the saved one")
         y["either"] = y[own] | y[other]
+        # Rebuild the saved label first: if this differs, nothing below can be trusted.
+        rebuilt = y["either"] if labelled_by == {own, other} else y[own]
+        if not np.array_equal(rebuilt, pred[LABEL].to_numpy(dtype=bool)):
+            raise ValueError(f"season {season}: rebuilt label differs from the saved one")
         both = int((y[own] & y[other]).sum())
         entry = {"season": season, "fire_cell_days": {s: int(v.sum()) for s, v in y.items()},
                  "seen_by_both": both,
@@ -84,7 +85,8 @@ def check(config: dict, other: str = "N20") -> dict:
         return float(np.mean(vals))
 
     return {
-        "generated_at": date.today().isoformat(), "k": k, "label_satellite": own, "other": other,
+        "generated_at": date.today().isoformat(), "k": k,
+        "label_satellites": sorted(labelled_by), "own": own, "other": other,
         "stage": RISK_STAGE, "per_season": seasons,
         "mean": {f"share_of_{own}_also_{other}": mean([f"share_of_{own}_also_{other}"]),
                  f"share_of_{other}_also_{own}": mean([f"share_of_{other}_also_{own}"]),
@@ -101,5 +103,5 @@ def _add_args(parser) -> None:
 if __name__ == "__main__":
     cfg, args = cli_args("Compare the label satellite with another one", _add_args)
     out = paths(cfg).processed / "satellites.json"
-    out.write_text(json.dumps(check(cfg, args.other), indent=2))
+    out.write_text(json.dumps(check(cfg, other=args.other), indent=2))
     print(f"wrote {out}")

@@ -182,3 +182,13 @@ def test_batched_ap_matches_one_draw_at_a_time_on_every_device():
     for device in devices:
         assert np.allclose(ap.batch(counts, block, device), one_by_one, rtol=0, atol=1e-12,
                            equal_nan=True), device
+
+
+def test_methodology_names_the_satellites_the_label_uses():
+    from wfpin.evaluate import known_limitations, satellite_names
+    assert CONFIG["label"]["satellites"] == ["N", "N20"]
+    assert satellite_names(CONFIG) == "Suomi-NPP or NOAA-20"
+    assert "April 2018" in known_limitations(CONFIG)[0]
+    one = {**CONFIG, "label": {**CONFIG["label"], "satellites": ["N"]}}
+    assert satellite_names(one) == "Suomi-NPP"
+    assert not any("April 2018" in x for x in known_limitations(one))

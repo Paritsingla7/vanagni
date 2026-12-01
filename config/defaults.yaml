@@ -20,10 +20,11 @@ window:
 
 label:
   # Which VIIRS satellite(s) feed the label and the fire-history features.
-  # SNPP only: it covers the whole window, while NOAA-20's archive starts
-  # 2018-04-01 -- mixing them roughly doubles overpass density partway
-  # through, a distortion the model would learn. Raw ingest keeps both.
-  satellites: ["N"]
+  # Suomi-NPP ("N") and NOAA-20 ("N20"): each alone records only about two-thirds of the
+  # fire cell-days the two see between them. NOAA-20's archive starts 2018-04-01, so 2017
+  # and early 2018 (training only) are Suomi-NPP alone; holding the training window fixed,
+  # the two-satellite label scored higher in every test season of both states.
+  satellites: ["N", "N20"]
   # FR-3.5 qualifying detection (measured on the real SNPP data: these steps
   # keep ~90% of in-state detections; 94% of what the vegetation step drops
   # sits on cropland, peaking Oct-Nov and Apr-May residue burning).

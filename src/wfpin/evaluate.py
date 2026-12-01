@@ -363,12 +363,24 @@ MONTHS = ["January", "February", "March", "April", "May", "June", "July", "Augus
           "September", "October", "November", "December"]
 
 
+SATELLITE_NAMES = {"N": "Suomi-NPP", "N20": "NOAA-20"}
+
+
+def satellite_names(config: dict) -> str:
+    return " or ".join(SATELLITE_NAMES.get(s, s) for s in config["label"]["satellites"])
+
+
 def known_limitations(config: dict) -> list[str]:
     """The methodology page's limits: the ones every region shares, then the region's own
     (`region.known_limitations` in its config), so no state's caveats leak into another's."""
     years = f'{config["window"]["start"][:4]}-{config["window"]["end"][:4]}'
     month, day = config["fwi"]["restart"]
+    mixed = [
+        "The label counts a detection by either of two satellites, but NOAA-20's archive starts "
+        "in April 2018: 2017 and early 2018, used only for training, are Suomi-NPP alone."
+    ] if len(config["label"]["satellites"]) > 1 else []
     return [
+        *mixed,
         "Weather resolution (ERA5-Land, ~9-11 km) is coarser than the 5 km fire grid: "
         "neighbouring cells share one weather sample.",
         f"Road/settlement distances come from today's OpenStreetMap applied to {years}; "
@@ -398,7 +410,8 @@ def build_methodology(config: dict, leakage: dict | None) -> dict:
     return {
         "generated_at": date.today().isoformat(),
         "data_sources": [
-            {"name": "FIRMS VIIRS (Suomi-NPP, standard processing)", "window": fire["window"],
+            {"name": f"FIRMS VIIRS ({satellite_names(config)}, standard processing)",
+             "window": fire["window"],
              "downloaded_at": fire["downloaded_at"], "rows_raw": fire["row_count"]},
             {"name": "ERA5-Land hourly", "window": {"start": str(weather_dates.min()),
                                                    "end": str(weather_dates.max())},
@@ -410,8 +423,9 @@ def build_methodology(config: dict, leakage: dict | None) -> dict:
         "grid": {"resolution_km": config["grid"]["resolution_km"], "cells_in_state": len(static),
                  "cells_scored": panel["cells_scored"],
                  "bbox": [b["west"], b["south"], b["east"], b["north"]]},
-        "label": {"definition": "a qualifying Suomi-NPP detection in the cell on local (IST) "
-                                "day d+1", "filter_steps": panel["detection_filter_steps"],
+        "label": {"definition": f"a qualifying {satellite_names(config)} detection in the cell "
+                                "on local (IST) day d+1",
+                  "filter_steps": panel["detection_filter_steps"],
                   "in_season_base_rate": panel["in_season_base_rate"]},
         "leakage_tests": leakage or {n: {"status": "not_run"} for n in LEAKAGE_TESTS},
         "known_limitations": known_limitations(config),
